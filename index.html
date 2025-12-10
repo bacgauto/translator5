@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interpreter Notes - Web Based</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: #2c3e50;
+            color: white;
+            padding: 15px;
+            text-align: center;
+        }
+        
+        .controls {
+            padding: 20px;
+            background: #ecf0f1;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+        
+        .btn-primary {
+            background: #3498db;
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: #2980b9;
+        }
+        
+        .btn-danger {
+            background: #e74c3c;
+            color: white;
+        }
+        
+        .btn-success {
+            background: #27ae60;
+            color: white;
+        }
+        
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        
+        .status {
+            padding: 10px;
+            border-radius: 5px;
+            margin-left: auto;
+            font-weight: bold;
+        }
+        
+        .status.listening {
+            background: #d5f4e6;
+            color: #27ae60;
+        }
+        
+        .status.stopped {
+            background: #fadbd8;
+            color: #e74c3c;
+        }
+        
+        .language-select {
+            padding: 8px;
+            border: 1px solid #bdc3c7;
+            border-radius: 5px;
+            margin-right: 10px;
+        }
+        
+        .content {
+            padding: 20px;
+            min-height: 70vh;
+        }
+        
+        .panel h3 {
+            margin-bottom: 15px;
+            color: #2c3e50;
+        }
+        
+        .transcript-item {
+            margin-bottom: 15px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 5px;
+            border-left: 4px solid #3498db;
+        }
+        
+        .transcript-item.vietnamese {
+            border-left-color: #e74c3c;
+        }
+        
+        .transcript-item .timestamp {
+            font-size: 12px;
+            color: #7f8c8d;
+            margin-bottom: 5px;
+        }
+        
+        .transcript-item .text {
+            font-size: 20px;
+            line-height: 1.6;
+            font-weight: 500;
+        }
+        
+        .manual-input {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        
+        .manual-input textarea {
+            width: 100%;
+            height: 80px;
+            padding: 12px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+            resize: vertical;
+        }
+        
+        .export-section {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 20px;
+            text-align: center;
+        }
+        
+        .error {
+            background: #fadbd8;
+            color: #e74c3c;
+            padding: 10px;
+            border-radius: 5px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎤 Interpreter Notes</h1>
+        </div>
+        
+        <div class="controls">
+            <select class="language-select" id="languageSelect">
+                <option value="vi-VN">Vietnamese</option>
+                <option value="en-US">English</option>
+                <option value="zh-CN">Chinese</option>
+                <option value="ja-JP">Japanese</option>
+                <option value="ko-KR">Korean</option>
+                <option value="es-ES">Spanish</option>
+                <option value="fr-FR">French</option>
+                <option value="de-DE">German</option>
+            </select>
+            
+            <button class="btn btn-primary" id="startBtn">Start Recording</button>
+            <button class="btn btn-danger" id="stopBtn" disabled>Stop Recording</button>
+            <button class="btn btn-success" id="clearBtn">Clear Notes</button>
+            <button class="btn btn-success" id="exportBtn">Export Notes</button>
+            
+            <div class="status stopped" id="status">Ready</div>
+        </div>
+        
+        <div class="content">
+            <div class="manual-input">
+                <textarea id="manualText" placeholder="Type notes manually here..."></textarea>
+                <button class="btn btn-primary" onclick="addManualNote()">Add Note</button>
+            </div>
+            
+            <div id="transcript"></div>
+            
+            <div class="export-section">
+                <button class="btn btn-primary" onclick="exportAsText()">Export Text</button>
+                <button class="btn btn-primary" onclick="exportAsHTML()">Export HTML</button>
+                <button class="btn btn-primary" onclick="printNotes()">Print</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class InterpreterNotes {
+            constructor() {
+                this.recognition = null;
+                this.isListening = false;
+                this.transcriptCount = 0;
+                this.sessionStartTime = null;
+                this.languagesUsed = new Set();
+                
+                this.initElements();
+                this.initSpeechRecognition();
+                this.bindEvents();
+                this.updateSummary();
+            }
+            
+            initElements() {
+                this.startBtn = document.getElementById('startBtn');
+                this.stopBtn = document.getElementById('stopBtn');
+                this.clearBtn = document.getElementById('clearBtn');
+                this.exportBtn = document.getElementById('exportBtn');
+                this.status = document.getElementById('status');
+                this.transcript = document.getElementById('transcript');
+                this.languageSelect = document.getElementById('languageSelect');
+                this.manualText = document.getElementById('manualText');
+            }
+            
+            initSpeechRecognition() {
+                if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                    this.showError('Speech recognition not supported. Please use Chrome or Edge, or add notes manually.');
+                    return;
+                }
+                
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                this.recognition = new SpeechRecognition();
+                
+                this.recognition.continuous = true;
+                this.recognition.interimResults = true;
+                this.recognition.maxAlternatives = 1;
+                this.recognition.lang = 'vi-VN';
+                
+                this.recognition.onstart = () => {
+                    console.log('Speech recognition started');
+                    this.updateStatus('Listening...', 'listening');
+                    this.isListening = true;
+                    
+                    if (!this.sessionStartTime) {
+                        this.sessionStartTime = new Date();
+                        this.updateSummary();
+                    }
+                };
+                
+                this.recognition.onresult = (event) => {
+                    let finalTranscript = '';
+                    let interimTranscript = '';
+                    
+                    for (let i = event.resultIndex; i < event.results.length; i++) {
+                        const transcript = event.results[i][0].transcript;
+                        
+                        if (event.results[i].isFinal) {
+                            finalTranscript += transcript;
+                        } else {
+                            interimTranscript += transcript;
+                        }
+                    }
+                    
+                    // Show interim results in real-time
+                    if (interimTranscript) {
+                        this.updateInterimTranscript(interimTranscript, this.languageSelect.value);
+                    }
+                    
+                    // Add final transcript
+                    if (finalTranscript.trim()) {
+                        this.addTranscript(finalTranscript.trim(), this.languageSelect.value);
+                    }
+                };
+                
+                this.recognition.onerror = (event) => {
+                    console.error('Speech recognition error:', event.error);
+                    
+                    if (event.error === 'no-speech' || event.error === 'aborted') {
+                        return;
+                    }
+                    
+                    if (event.error === 'not-allowed') {
+                        this.showError('Microphone permission denied. Please enable microphone access.');
+                    } else {
+                        this.showError(`Speech recognition error: ${event.error}`);
+                    }
+                };
+                
+                this.recognition.onend = () => {
+                    console.log('Speech recognition ended');
+                    
+                    if (this.isListening) {
+                        setTimeout(() => {
+                            if (this.isListening) {
+                                try {
+                                    this.recognition.start();
+                                } catch (e) {
+                                    console.error('Failed to restart recognition:', e);
+                                    this.stopRecording();
+                                }
+                            }
+                        }, 100);
+                    } else {
+                        this.updateStatus('Stopped', 'stopped');
+                    }
+                };
+            }
+            
+            bindEvents() {
+                this.startBtn.addEventListener('click', () => this.startRecording());
+                this.stopBtn.addEventListener('click', () => this.stopRecording());
+                this.clearBtn.addEventListener('click', () => this.clearNotes());
+                
+                this.languageSelect.addEventListener('change', (e) => {
+                    if (this.recognition) {
+                        this.recognition.lang = e.target.value;
+                    }
+                });
+                
+                // Auto-save to localStorage
+                setInterval(() => this.autoSave(), 30000); // Every 30 seconds
+                
+                // Load saved notes on startup
+                this.loadSavedNotes();
+            }
+            
+            startRecording() {
+                if (!this.recognition) {
+                    this.showError('Speech recognition not available. Please add notes manually.');
+                    return;
+                }
+                
+                try {
+                    this.recognition.start();
+                    this.startBtn.disabled = true;
+                    this.stopBtn.disabled = false;
+                } catch (error) {
+                    console.error('Failed to start recording:', error);
+                    this.showError('Failed to start recording. Please try again.');
+                }
+            }
+            
+            stopRecording() {
+                if (this.recognition && this.isListening) {
+                    this.isListening = false;
+                    this.recognition.stop();
+                }
+                
+                this.startBtn.disabled = false;
+                this.stopBtn.disabled = true;
+                this.updateStatus('Stopped', 'stopped');
+            }
+            
+            addTranscript(text, language) {
+                // Remove interim transcript when final text arrives
+                const existingInterim = document.querySelector('.interim-transcript');
+                if (existingInterim) {
+                    existingInterim.remove();
+                }
+                
+                this.transcriptCount++;
+                const timestamp = new Date().toLocaleTimeString();
+                const languageName = this.getLanguageName(language);
+                
+                this.languagesUsed.add(languageName);
+                
+                const transcriptItem = document.createElement('div');
+                transcriptItem.className = `transcript-item ${language.includes('vi') ? 'vietnamese' : ''}`;
+                transcriptItem.innerHTML = `
+                    <div class="timestamp">${timestamp} - ${languageName}</div>
+                    <div class="text">${text}</div>
+                `;
+                
+                this.transcript.appendChild(transcriptItem);
+                this.transcript.scrollTop = this.transcript.scrollHeight;
+                
+                this.updateSummary();
+                this.autoSave();
+            }
+            
+            updateInterimTranscript(text, language) {
+                // Remove existing interim transcript
+                const existingInterim = document.querySelector('.interim-transcript');
+                if (existingInterim) {
+                    existingInterim.remove();
+                }
+                
+                // Add new interim transcript
+                const timestamp = new Date().toLocaleTimeString();
+                const languageName = this.getLanguageName(language);
+                
+                const interimItem = document.createElement('div');
+                interimItem.className = `transcript-item interim-transcript ${language.includes('vi') ? 'vietnamese' : ''}`;
+                interimItem.style.opacity = '0.7';
+                interimItem.style.fontStyle = 'italic';
+                interimItem.innerHTML = `
+                    <div class="timestamp">${timestamp} - ${languageName} (speaking...)</div>
+                    <div class="text">${text}</div>
+                `;
+                
+                this.transcript.appendChild(interimItem);
+                this.transcript.scrollTop = this.transcript.scrollHeight;
+            }
+            
+            addManualNote() {
+                const text = this.manualText.value.trim();
+                if (!text) return;
+                
+                this.addTranscript(text, this.languageSelect.value);
+                this.manualText.value = '';
+            }
+            
+            getLanguageName(langCode) {
+                const languages = {
+                    'vi-VN': 'Vietnamese',
+                    'en-US': 'English',
+                    'zh-CN': 'Chinese',
+                    'ja-JP': 'Japanese',
+                    'ko-KR': 'Korean',
+                    'es-ES': 'Spanish',
+                    'fr-FR': 'French',
+                    'de-DE': 'German'
+                };
+                return languages[langCode] || langCode;
+            }
+            
+            clearNotes() {
+                if (confirm('Clear all notes? This cannot be undone.')) {
+                    this.transcript.innerHTML = '';
+                    this.transcriptCount = 0;
+                    this.sessionStartTime = null;
+                    this.languagesUsed.clear();
+                    this.updateSummary();
+                    localStorage.removeItem('interpreterNotes');
+                    
+                    // Remove any interim transcripts
+                    const interimTranscripts = document.querySelectorAll('.interim-transcript');
+                    interimTranscripts.forEach(item => item.remove());
+                }
+            }
+            
+            updateSummary() {
+                document.getElementById('entryCount').textContent = this.transcriptCount;
+                document.getElementById('sessionStart').textContent = 
+                    this.sessionStartTime ? this.sessionStartTime.toLocaleString() : '-';
+                document.getElementById('languagesUsed').textContent = 
+                    this.languagesUsed.size > 0 ? Array.from(this.languagesUsed).join(', ') : '-';
+            }
+            
+            updateStatus(message, className) {
+                this.status.textContent = message;
+                this.status.className = `status ${className}`;
+            }
+            
+            showError(message) {
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'error';
+                errorDiv.textContent = message;
+                
+                this.transcript.appendChild(errorDiv);
+                this.transcript.scrollTop = this.transcript.scrollHeight;
+                
+                setTimeout(() => {
+                    if (errorDiv.parentNode) {
+                        errorDiv.parentNode.removeChild(errorDiv);
+                    }
+                }, 5000);
+            }
+            
+            autoSave() {
+                const data = {
+                    html: this.transcript.innerHTML,
+                    count: this.transcriptCount,
+                    startTime: this.sessionStartTime,
+                    languages: Array.from(this.languagesUsed)
+                };
+                localStorage.setItem('interpreterNotes', JSON.stringify(data));
+            }
+            
+            loadSavedNotes() {
+                const saved = localStorage.getItem('interpreterNotes');
+                if (saved) {
+                    try {
+                        const data = JSON.parse(saved);
+                        this.transcript.innerHTML = data.html || '';
+                        this.transcriptCount = data.count || 0;
+                        this.sessionStartTime = data.startTime ? new Date(data.startTime) : null;
+                        this.languagesUsed = new Set(data.languages || []);
+                        this.updateSummary();
+                    } catch (e) {
+                        console.error('Failed to load saved notes:', e);
+                    }
+                }
+            }
+        }
+        
+        // Export functions
+        function addManualNote() {
+            window.interpreterNotes.addManualNote();
+        }
+        
+        function exportAsText() {
+            const items = document.querySelectorAll('.transcript-item');
+            let text = 'Interpreter Notes\n';
+            text += '================\n\n';
+            
+            items.forEach(item => {
+                const timestamp = item.querySelector('.timestamp').textContent;
+                const content = item.querySelector('.text').textContent;
+                text += `${timestamp}\n${content}\n\n`;
+            });
+            
+            const blob = new Blob([text], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `interpreter-notes-${new Date().toISOString().split('T')[0]}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+        
+        function exportAsHTML() {
+            const html = `
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Interpreter Notes</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; }
+        .note { margin-bottom: 20px; padding: 15px; border-left: 4px solid #3498db; background: #f8f9fa; }
+        .timestamp { font-size: 12px; color: #666; margin-bottom: 5px; }
+        .text { font-size: 14px; line-height: 1.5; }
+    </style>
+</head>
+<body>
+    <h1>Interpreter Notes</h1>
+    <p>Generated on: ${new Date().toLocaleString()}</p>
+    ${document.getElementById('transcript').innerHTML}
+</body>
+</html>`;
+            
+            const blob = new Blob([html], { type: 'text/html' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `interpreter-notes-${new Date().toISOString().split('T')[0]}.html`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+        
+        function printNotes() {
+            const printWindow = window.open('', '_blank');
+            printWindow.document.write(`
+                <html>
+                <head>
+                    <title>Interpreter Notes</title>
+                    <style>
+                        body { font-family: Arial, sans-serif; margin: 20px; }
+                        .transcript-item { margin-bottom: 15px; padding: 10px; border-left: 3px solid #333; }
+                        .timestamp { font-size: 11px; color: #666; }
+                        .text { font-size: 12px; margin-top: 5px; }
+                    </style>
+                </head>
+                <body>
+                    <h1>Interpreter Notes</h1>
+                    <p>Generated: ${new Date().toLocaleString()}</p>
+                    ${document.getElementById('transcript').innerHTML}
+                </body>
+                </html>
+            `);
+            printWindow.document.close();
+            printWindow.print();
+        }
+        
+        // Initialize app
+        document.addEventListener('DOMContentLoaded', () => {
+            window.interpreterNotes = new InterpreterNotes();
+        });
+    </script>
+</body>
+</html>
